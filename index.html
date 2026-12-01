@@ -2985,13 +2985,16 @@ return (
 
         updateInvoicePage();
         const totalTagihanBulanIni = parseInt((document.getElementById("invoiceTotal")?.innerText || "0").replace(/\D/g, ""), 10) || 0;
+        const nilaiPph23 = parseInt((document.getElementById("invoicePph23")?.innerText || "0").replace(/\D/g, ""), 10) || 0;
         const dendaKeterlambatan = parseInt((document.getElementById("invoiceLatePenalty")?.innerText || "0").replace(/\D/g, ""), 10) || 0;
         let displayBiayaKirim = waSummary.totalBiayaNum > 0 ? waSummary.totalBiayaNum.toLocaleString('en-US') : "0";
+        const displayPph23 = nilaiPph23.toLocaleString('en-US');
         let displayBiayaPacking = waSummary.biayaPackingNum > 0 ? waSummary.biayaPackingNum.toLocaleString('en-US') : "0";
         let displayTotalTagihan = totalTagihanBulanIni > 0 ? totalTagihanBulanIni.toLocaleString('en-US') : "0";
-        const barisDenda = dendaKeterlambatan > 0
-            ? `Denda Keterlambatan Pelunasan : Rp ${dendaKeterlambatan.toLocaleString('en-US')}\n`
-            : "";
+        const barisPph23 = nilaiPph23 > 0
+            ? `Potongan PPh 23 (2% dari biaya pengiriman): - Rp ${displayPph23}\n`
+            : `Potongan PPh 23: Rp 0\n`;
+        const barisDenda = `Denda Keterlambatan Pelunasan : Rp ${dendaKeterlambatan.toLocaleString('en-US')}\n`;
 
         // find PIC numbers from No_surat sheet (cloudData.noSurat)
         const noSurat = cariNoSurat(targetIdPelanggan) || {};
@@ -3031,9 +3034,10 @@ return (
                   `Periode : ${namaBulanIndo[bulanDipilih]} ${tahunDipilih}\n` +
                   `Total Kiriman : ${waSummary.totalItem} item\n` +
                   `Biaya Kirim : Rp ${displayBiayaKirim}\n` +
+                  barisPph23 +
                   `Biaya Packing : Rp ${displayBiayaPacking}\n` +
                   barisDenda +
-                  `*Total Tagihan Bulan ini : Rp ${displayTotalTagihan}*\n\n` +
+                  `*Total Tagihan Bulan ini (setelah potongan PPh 23) : Rp ${displayTotalTagihan}*\n\n` +
                   `Mohon untuk segera melakukan pembayaran ke rekening :\n` +
                   `*BRI* : No Rek: 0024-01-001238-30-3 an. POS INDONESIA\n` +
                   `*BRIVA* : 1394908130000 an. P088630000 ENDE\n` +
