@@ -1995,7 +1995,7 @@
                 <td>${escapeHtml(row.namaPenerima || '')}</td>
                 <td>${escapeHtml(row.kota || '')}</td>
                 <td>${escapeHtml(row.layanan || '')}</td>
-                <td class="text-num">${escapeHtml(row.berat || '')}</td>
+                <td class="text-num">${formatBerat(row.berat)}</td>
                 <td class="text-num">${formatNumber(ongkir)}</td>
                 <td class="${ppn === 0 ? 'text-center' : 'text-num'}">${ppn === 0 ? '-' : formatNumber(ppn)}</td>
                 <td class="${htnb === 0 ? 'text-center' : 'text-num'}">${htnb === 0 ? '-' : formatNumber(htnb)}</td>
@@ -2128,6 +2128,14 @@
 
     function formatNumber(num) {
         return (Math.round((num || 0) * 100) / 100).toLocaleString('en-US');
+    }
+
+    function formatBerat(value) {
+        if (value === null || value === undefined || String(value).trim() === '') return '';
+        const berat = Number(value);
+        return Number.isFinite(berat)
+            ? berat.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+            : escapeHtml(value);
     }
 
     function escapeHtml(text) {
