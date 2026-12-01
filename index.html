@@ -1707,7 +1707,6 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.2/html2pdf.bundle.min.js"></script>
-<script src="./invoice-logo-data.js"></script>
 <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz9tDMMZhkV_jMnFwb5Jy2F_je5nA1IpBhXqKkWHabae2hisJ2D2bWkT-aDcPc0fJuofg/exec";
     const SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1uHIj7d68isk1b_O14xY2pGCChqRwRfi08JP5_ysjZ30/edit?usp=sharing";
@@ -2833,19 +2832,6 @@ return (
             const invoiceClone = clones[0].querySelector(".invoice-reference-page");
             for (const image of invoiceClone.querySelectorAll("img")) {
                 try {
-                    if (image.classList.contains("invoice-reference-logo")) {
-                        if (typeof window.INVOICE_PDF_LOGO_DATA !== "string" ||
-                            !window.INVOICE_PDF_LOGO_DATA.startsWith("data:image/png;base64,")) {
-                            throw new Error("Data logo invoice tidak tersedia.");
-                        }
-                        image.src = window.INVOICE_PDF_LOGO_DATA;
-                        await image.decode();
-                        if (!image.naturalWidth) {
-                            throw new Error("Logo invoice tidak dapat dimuat.");
-                        }
-                        continue;
-                    }
-
                     if (!image.complete) {
                         await new Promise((resolve, reject) => {
                             image.addEventListener("load", resolve, { once: true });
@@ -2861,6 +2847,7 @@ return (
                     canvas.height = image.naturalHeight;
                     canvas.getContext("2d").drawImage(image, 0, 0);
                     image.src = canvas.toDataURL("image/png");
+                    await image.decode();
                 } catch (error) {
                     console.error("Gagal menyiapkan gambar invoice untuk PDF.", error);
                     throw error;
@@ -2971,13 +2958,25 @@ return (
     }
 
     function kirimKeWhatsApp() {
-        kirimInvoiceKeWhatsApp().catch(error => {
+        const targetIdPelanggan = document.getElementById("selectIdPelanggan").value.trim();
+        if (!targetIdPelanggan) {
+            alert("Silakan pilih ID Pelanggan.");
+            return;
+        }
+
+        const jendelaWhatsApp = window.open("about:blank", "_blank");
+        if (!jendelaWhatsApp) {
+            showToast("Browser memblokir tab baru. Izinkan pop-up untuk situs ini, lalu coba lagi.", "warning");
+            return;
+        }
+
+        kirimInvoiceKeWhatsApp(jendelaWhatsApp).catch(error => {
             console.error("Gagal menyiapkan laporan untuk WhatsApp.", error);
             showToast("Gagal menyiapkan PDF laporan. Silakan coba lagi.", "danger");
         });
     }
 
-    async function kirimInvoiceKeWhatsApp() {
+    async function kirimInvoiceKeWhatsApp(jendelaWhatsApp) {
         const bulanDipilih = parseInt(document.getElementById("selectBulan").value);
         const tahunDipilih = document.getElementById("inputTahun").value;
         const targetIdPelanggan = document.getElementById("selectIdPelanggan").value.trim().toUpperCase();
@@ -3049,39 +3048,17 @@ return (
 
         const nomorTujuan = pic1 || pic2;
         const waUrl = `https://api.whatsapp.com/send?${nomorTujuan ? `phone=${nomorTujuan}&` : ""}text=${encodeURIComponent(teksPesan)}`;
-        const fileUntukCek = new File([""], "invoice.pdf", { type: "application/pdf" });
-        const dukungShareFile = typeof navigator.share === "function" &&
-            typeof navigator.canShare === "function" &&
-            navigator.canShare({ files: [fileUntukCek] });
-        const jendelaWhatsApp = dukungShareFile ? null : window.open(waUrl, "_blank");
+        if (jendelaWhatsApp) {
+            jendelaWhatsApp.location.href = waUrl;
+        }
 
         let filePdf;
         try {
             filePdf = await buatFilePdfLaporan(targetIdPelanggan);
         } catch (error) {
             console.error("Gagal membuat PDF laporan.", error);
-            if (jendelaWhatsApp) {
-                showToast("PDF gagal dibuat; WhatsApp dibuka tanpa lampiran.", "warning");
-            } else {
-                const detailError = error instanceof Error ? error.message : String(error);
-                alert(`PDF gagal dibuat (${detailError}). WhatsApp akan dibuka tanpa lampiran.`);
-                window.location.assign(waUrl);
-            }
+            showToast("PDF gagal dibuat; WhatsApp dibuka tanpa lampiran.", "warning");
             return;
-        }
-
-        if (dukungShareFile && navigator.canShare({ files: [filePdf] })) {
-            try {
-                await navigator.share({
-                    files: [filePdf],
-                    title: filePdf.name,
-                    text: teksPesan
-                });
-                return;
-            } catch (error) {
-                if (error.name === "AbortError") return;
-                console.error("Berbagi PDF melalui menu perangkat gagal.", error);
-            }
         }
 
         const downloadUrl = URL.createObjectURL(filePdf);
@@ -3091,14 +3068,7 @@ return (
         downloadLink.click();
         window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
 
-        if (dukungShareFile) {
-            showToast("PDF diunduh. Berbagi file gagal; lampirkan PDF secara manual di WhatsApp.", "warning");
-        } else if (jendelaWhatsApp) {
-            showToast("PDF diunduh. Lampirkan PDF tersebut di WhatsApp.", "info");
-        } else {
-            showToast("PDF diunduh. WhatsApp dibuka di tab ini; lampirkan PDF tersebut.", "info");
-            window.setTimeout(() => window.location.assign(waUrl), 500);
-        }
+        showToast("PDF diunduh. Lampirkan PDF tersebut di WhatsApp.", "info");
     }
 
     
