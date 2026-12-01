@@ -1468,8 +1468,8 @@
                 <button id="buttonBukaSpreadsheet" class="btn-custom-icon btn-sheets-icon" onclick="bukaSpreadsheet()" title="Buka Sheets">
                     <i class="fa-regular fa-folder-open"></i>
                 </button>
-                <button id="btnUploadCsv" class="btn-custom-icon btn-upload-icon" onclick="document.getElementById('csvInput').click()" title="Upload CSV Data Transaksi">
-                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                <button id="btnImportCsv" class="btn-custom-icon btn-upload-icon" onclick="importCSVFromFolder()" title="Impor & Update Data CSV dari Google Drive">
+                    <i class="fa-solid fa-cloud-arrow-down"></i>
                 </button>
                 <div class="btn-group">
                     <button id="btnPrint" type="button" class="btn-custom-icon btn-print-icon dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="Cetak Laporan">
@@ -1499,14 +1499,6 @@
         </div>
 
     
-<div class="mt-2 w-100">
-    <input type="file" id="csvInput" accept=".csv" multiple hidden>
-    <div class="progress" style="height: 16px; border-radius: 6px; overflow: hidden;">
-        <div id="uploadProgress" class="progress-bar progress-bar-striped progress-bar-animated"
-             style="width:0%">0%</div>
-    </div>
-</div>
-
 </div>
 
 <div class="workspace-layout">
@@ -2253,7 +2245,7 @@
         document.getElementById('btnWA').style.display = (isSuper || isAdmin) ? 'inline-flex' : 'none';
         document.getElementById('btnExportExcel').style.display = (isSuper || isAdmin) ? 'inline-flex' : 'none';
         document.getElementById('btnLogout').style.display = isLoggedIn ? 'inline-flex' : 'none';
-        document.getElementById('btnUploadCsv').style.display = (isSuper || isAdmin) ? 'inline-flex' : 'none';
+        document.getElementById('btnImportCsv').style.display = (isSuper || isAdmin) ? 'inline-flex' : 'none';
 
         const reportContainer = document.querySelector('.report-container');
         const suratContainer = document.querySelector('.surat-container');
@@ -3199,131 +3191,24 @@ return (
         showToast("PDF diunduh. Lampirkan PDF tersebut di WhatsApp.", "info");
     }
 
-    
-function updateProgress(val){
-    const pb = document.getElementById('uploadProgress');
-    pb.style.width = val + '%';
-    pb.innerText = val + '%';
-}
-
-function detectDelimiter(line){
-    let commaCount = 0;
-    let semicolonCount = 0;
-    let inQuotes = false;
-
-    for(let i = 0; i < line.length; i++){
-        const char = line[i];
-        const next = line[i + 1];
-
-        if(char === '"' && inQuotes && next === '"'){
-            i++;
-        }else if(char === '"'){
-            inQuotes = !inQuotes;
-        }else if(!inQuotes && char === ','){
-            commaCount++;
-        }else if(!inQuotes && char === ';'){
-            semicolonCount++;
-        }
-    }
-
-    return semicolonCount > commaCount ? ';' : ',';
-}
-
-function parseCSVDocument(text, delimiter){
-    const rows = [];
-    let row = [];
-    let current = '';
-    let inQuotes = false;
-
-    for(let i = 0; i < text.length; i++){
-        const char = text[i];
-        const next = text[i + 1];
-
-        if(char === '"' && inQuotes && next === '"'){
-            current += '"';
-            i++;
-        }else if(char === '"'){
-            inQuotes = !inQuotes;
-        }else if(char === delimiter && !inQuotes){
-            row.push(current);
-            current = '';
-        }else if((char === '\n' || char === '\r') && !inQuotes){
-            if(char === '\r' && next === '\n') i++;
-            row.push(current);
-            if(row.some(value => value.trim() !== '')) rows.push(row);
-            row = [];
-            current = '';
-        }else{
-            current += char;
-        }
-    }
-
-    if(inQuotes){
-        throw new Error('CSV memiliki tanda kutip yang tidak berpasangan.');
-    }
-    row.push(current);
-    if(row.some(value => value.trim() !== '')) rows.push(row);
-    return rows;
-}
-
-function normalizeCSVHeader(value){
-    return String(value || '').replace(/^\uFEFF/, '').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-async function uploadCSVFiles(files){
+async function importCSVFromFolder(){
     if (![USER_ROLES.SUPERUSER, USER_ROLES.ADMIN].includes(currentRole)) {
-        showToast('Upload file hanya tersedia untuk superuser dan admin.', 'warning');
+        showToast('Impor CSV hanya tersedia untuk superuser dan admin.', 'warning');
         return;
     }
-    if(!files || files.length === 0) return;
 
-    const records = [];
-    updateProgress(0);
+    const button = document.getElementById('btnImportCsv');
+    const originalContent = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    showToast('Mengambil dan memperbarui data CSV dari Google Drive...', 'info');
 
     try {
-        for(let i=0;i<files.length;i++){
-            const file = files[i];
-            const text = (await file.text()).replace(/^\uFEFF/, '');
-            if(!text.trim()){
-                throw new Error(`${file.name}: CSV kosong.`);
-            }
-
-            const delimiter = detectDelimiter(text.split(/\r?\n/, 1)[0]);
-            const rows = parseCSVDocument(text, delimiter);
-            const headers = rows[0].map(normalizeCSVHeader);
-            const requiredGroups = [
-                ['no resi', 'no. resi', 'resi'],
-                ['id pelanggan', 'idpelanggan'],
-                ['tgl kirim', 'tanggal kirim', 'tgl transaksi', 'tanggal transaksi']
-            ];
-            const missingHeader = requiredGroups.find(group => !headers.some(header => group.includes(header)));
-            if(missingHeader){
-                const label = missingHeader[0] === 'no resi' ? 'No Resi'
-                    : missingHeader[0] === 'id pelanggan' ? 'ID Pelanggan' : 'Tgl Kirim';
-                throw new Error(`${file.name}: kolom wajib "${label}" tidak ditemukan. Gunakan CSV detail Data_Transaksi.`);
-            }
-
-            for(let rowIndex=1;rowIndex<rows.length;rowIndex++){
-                const values = rows[rowIndex];
-                const record = {};
-                headers.forEach((header, columnIndex) => {
-                    if(header) record[header] = (values[columnIndex] || '').trim();
-                });
-                records.push(record);
-            }
-
-            updateProgress(Math.round(((i+1)/files.length)*100));
-        }
-
-        if(!records.length){
-            throw new Error('Tidak ada baris transaksi untuk diunggah.');
-        }
         const response = await fetch(SCRIPT_URL,{
             method:'POST',
             body:JSON.stringify({
-                action:'uploadCSV',
-                token:apiToken,
-                data:records
+                action:'importCSVFromFolder',
+                token:apiToken
             })
         });
 
@@ -3335,31 +3220,23 @@ async function uploadCSVFiles(files){
             throw new Error('Respons server bukan JSON. Periksa deployment Apps Script.');
         }
         if(!response.ok || !result.success){
-            throw new Error(result.message || `Upload gagal (HTTP ${response.status}).`);
+            throw new Error(result.message || `Impor CSV gagal (HTTP ${response.status}).`);
         }
 
-        alert(`Upload berhasil\nData baru: ${result.inserted}\nDuplikat: ${result.duplicate}`);
-        if(result.inserted > 0){
-            await ambilDataDariSheets();
-        }
+        await ambilDataDariSheets();
+        showToast(
+            `Impor selesai: ${result.filesProcessed} file, ${result.inserted} data baru, ` +
+            `${result.duplicate} duplikat dilewati.`,
+            'success'
+        );
     } catch(err) {
         console.error(err);
-        alert(err.message || 'Upload error.');
+        showToast(err.message || 'Impor CSV gagal.', 'danger');
     } finally {
-        document.getElementById('csvInput').value = '';
+        button.disabled = false;
+        button.innerHTML = originalContent;
     }
 }
-
-document.addEventListener('DOMContentLoaded',()=>{
-
-    const input = document.getElementById('csvInput');
-
-    input.addEventListener('change',e=>{
-        uploadCSVFiles(e.target.files);
-    });
-
-});
-
 
 window.onload = () => {
     showLoginOverlay();

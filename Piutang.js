@@ -98,6 +98,9 @@ function doPost(e) {
   if (action === 'uploadCSV') {
     return handlePiutangUploadCSV_(data);
   }
+  if (action === 'importCSVFromFolder') {
+    return handlePiutangImportCSVFromFolder_(data);
+  }
   if (action === 'sendInvoiceTelegram') {
     return handlePiutangSendInvoiceTelegram_(data);
   }
@@ -372,6 +375,37 @@ function handlePiutangUploadCSV_(data) {
       success: false,
       message: error.message
     })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function handlePiutangImportCSVFromFolder_(data) {
+  var token = String(data.token || '').trim();
+  var session = token
+    ? CacheService.getScriptCache().get('piutang_session_' + token)
+    : null;
+  var user = session ? JSON.parse(session) : null;
+  if (!user || (user.role !== 'superuser' && user.role !== 'admin')) {
+    return createPiutangJsonOutput_({
+      success: false,
+      message: 'Impor CSV hanya tersedia untuk superuser dan admin.'
+    });
+  }
+
+  try {
+    var result = importAllCSVFromFolder();
+    return createPiutangJsonOutput_({
+      success: true,
+      filesProcessed: result.filesProcessed,
+      inserted: result.inserted,
+      duplicate: result.duplicate,
+      invalid: result.invalid,
+      message: 'Impor CSV dari Google Drive berhasil diproses.'
+    });
+  } catch (error) {
+    return createPiutangJsonOutput_({
+      success: false,
+      message: error.message
+    });
   }
 }
 
@@ -808,12 +842,12 @@ function handleOrangerUploadCsv_(data) {
   })).setMimeType(ContentService.MimeType.JSON);
 }
 
-function processOrangerCsv_(data) {
+function processOrangerCsv_(data, validatePiutangHeaders) {
   var csvContent = String(data.csvContent || '').replace(/^\uFEFF/, '');
   if (!csvContent.trim()) throw new Error('File CSV kosong.');
   if (csvContent.length > 5 * 1024 * 1024) throw new Error('Ukuran file maksimal 5 MB.');
 
-  var rows = parseSemicolonCsv_(csvContent);
+  var rows = parseCsvRows_(csvContent);
   if (rows.length < 2) throw new Error('CSV tidak memiliki data transaksi.');
 
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Data_Transaksi');
@@ -831,11 +865,24 @@ function processOrangerCsv_(data) {
   var dateColumnIndexes = [];
   destinationHeaders.forEach(function(header, index) {
     var normalizedHeader = normalizeCsvHeader_(header);
-    destinationIndexes[index] = sourceIndexByHeader[normalizedHeader];
+    var sourceIndex = sourceIndexByHeader[normalizedHeader];
+    if (sourceIndex === undefined && normalizedHeader === 'noresi') {
+      sourceIndex = sourceIndexByHeader.resi;
+    }
+    if (sourceIndex === undefined && normalizedHeader === 'tglkirim') {
+      ['tanggalkirim', 'tgltransaksi', 'tanggaltransaksi'].some(function(alias) {
+        sourceIndex = sourceIndexByHeader[alias];
+        return sourceIndex !== undefined;
+      });
+    }
+    destinationIndexes[index] = sourceIndex;
     if (normalizedHeader === 'tglkirim' || normalizedHeader === 'tanggalkirim') {
       dateColumnIndexes.push(index);
     }
   });
+  if (validatePiutangHeaders) {
+    validatePiutangCsvHeaders_(sourceHeaders);
+  }
   if (destinationIndexes[0] === undefined) {
     throw new Error('Kolom "No Resi" tidak ditemukan pada baris header CSV.');
   }
@@ -891,7 +938,25 @@ function processOrangerCsv_(data) {
   };
 }
 
-function parseSemicolonCsv_(text) {
+function parseCsvRows_(text) {
+  text = String(text || '').replace(/^\uFEFF/, '');
+  var firstLine = text.split(/\r?\n/, 1)[0];
+  var commaCount = 0, semicolonCount = 0, quotedHeader = false;
+  for (var headerIndex = 0; headerIndex < firstLine.length; headerIndex++) {
+    var headerChar = firstLine.charAt(headerIndex);
+    if (headerChar === '"') {
+      if (quotedHeader && firstLine.charAt(headerIndex + 1) === '"') {
+        headerIndex++;
+      } else {
+        quotedHeader = !quotedHeader;
+      }
+    } else if (!quotedHeader && headerChar === ',') {
+      commaCount++;
+    } else if (!quotedHeader && headerChar === ';') {
+      semicolonCount++;
+    }
+  }
+  var delimiter = semicolonCount > commaCount ? ';' : ',';
   var rows = [], row = [], value = '', quoted = false;
   for (var i = 0; i < text.length; i++) {
     var ch = text.charAt(i);
@@ -902,7 +967,7 @@ function parseSemicolonCsv_(text) {
       } else {
         quoted = !quoted;
       }
-    } else if (ch === ';' && !quoted) {
+    } else if (ch === delimiter && !quoted) {
       row.push(value);
       value = '';
     } else if ((ch === '\n' || ch === '\r') && !quoted) {
@@ -921,6 +986,23 @@ function parseSemicolonCsv_(text) {
   }
   if (quoted) throw new Error('CSV memiliki tanda kutip yang tidak berpasangan.');
   return rows;
+}
+
+function validatePiutangCsvHeaders_(headers) {
+  var normalizedHeaders = headers.map(normalizeCsvHeader_);
+  var requiredGroups = [
+    { label: 'No Resi', keys: ['noresi', 'resi'] },
+    { label: 'ID Pelanggan', keys: ['idpelanggan'] },
+    { label: 'Tgl Kirim', keys: ['tglkirim', 'tanggalkirim', 'tgltransaksi', 'tanggaltransaksi'] }
+  ];
+  requiredGroups.forEach(function(group) {
+    var found = group.keys.some(function(key) {
+      return normalizedHeaders.indexOf(key) !== -1;
+    });
+    if (!found) {
+      throw new Error('Kolom wajib "' + group.label + '" tidak ditemukan. Gunakan CSV detail Data_Transaksi.');
+    }
+  });
 }
 
 function normalizeCsvHeader_(value) {
@@ -959,7 +1041,36 @@ function importAllCSVFromFolder() {
   if (!sheet) {
     throw new Error('Tab "Data_Transaksi" tidak ditemukan.');
   }
-  // (Logika impor CSV tetap berjalan seperti semula)
+  if (!files.length) {
+    throw new Error('Tidak ada file CSV di folder sumber Google Drive.');
+  }
+
+  var csvDocuments = files.map(function(file) {
+    var content = file.getBlob().getDataAsString('UTF-8').replace(/^\uFEFF/, '');
+    if (!content.trim()) {
+      throw new Error(file.getName() + ': CSV kosong.');
+    }
+    var rows = parseCsvRows_(content);
+    if (rows.length < 2) {
+      throw new Error(file.getName() + ': CSV tidak memiliki data transaksi.');
+    }
+    try {
+      validatePiutangCsvHeaders_(rows[0]);
+    } catch (error) {
+      throw new Error(file.getName() + ': ' + error.message);
+    }
+    return { name: file.getName(), content: content };
+  });
+
+  var totals = { filesProcessed: 0, inserted: 0, duplicate: 0, invalid: 0 };
+  csvDocuments.forEach(function(document) {
+    var result = processOrangerCsv_({ csvContent: document.content }, true);
+    totals.filesProcessed++;
+    totals.inserted += result.rowsAdded;
+    totals.duplicate += result.duplicatesSkipped;
+    totals.invalid += result.invalidRowsSkipped;
+  });
+  return totals;
 }
 
 function getAllCsvFilesFromFolderAndSubfolders(parentFolder) {
